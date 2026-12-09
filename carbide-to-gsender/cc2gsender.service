@@ -1,0 +1,14 @@
+[Unit]
+Description=Carbide Create "Send to Carbide Motion" -> gSender bridge
+After=network-online.target
+
+[Service]
+# Change to the address gSender shows in its Wireless Control (phone icon) panel.
+Environment=GSENDER_URL=http://127.0.0.1:8000
+Environment=CC2G_NAME=CNC-gSender
+ExecStart=/usr/bin/python3 %h/cc2gsender/cc2gsender.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
