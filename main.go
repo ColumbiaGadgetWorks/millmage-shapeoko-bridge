@@ -33,13 +33,14 @@ func main() {
 	os.Exit(runServe(os.Args[1:]))
 }
 
-// runSend delivers one file to Carbide Motion and exits. It is the quick
-// check that the installed Carbide Motion build accepts files this way.
+// runSend delivers one file to Carbide Motion (or gSender) and exits. It is
+// the quick check that the sender accepts files this way.
 func runSend(args []string) int {
 	fs := flag.NewFlagSet("send", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:6280", "address of the computer running Carbide Motion")
+	gsenderURL := fs.String("gsender", "", "send to gSender at this address (e.g. http://192.168.1.50:8000) instead of Carbide Motion")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: millmage-bridge send [-addr host[:port]] file.nc")
+		fmt.Fprintln(os.Stderr, "usage: millmage-bridge send [-addr host[:port] | -gsender http://host:8000] file.nc")
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
@@ -52,14 +53,33 @@ func runSend(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	lines := strings.Count(string(body), "\n")
+	if *gsenderURL != "" {
+		g := &GSender{URL: normaliseURL(*gsenderURL)}
+		if err := g.Send(filepath.Base(fs.Arg(0)), body); err != nil {
+			fmt.Fprintln(os.Stderr, "failed:", err)
+			return 1
+		}
+		fmt.Printf("gSender loaded %d bytes (%d lines). Check it in gSender before cutting.\n", len(body), lines)
+		return 0
+	}
 	name := strings.NewReplacer(":", "_", " ", "_").Replace(filepath.Base(fs.Arg(0)))
 	if err := SendCarbide(*addr, name, body, 60*time.Second); err != nil {
 		fmt.Fprintln(os.Stderr, "failed:", err)
 		return 1
 	}
 	fmt.Printf("Carbide Motion acknowledged %d bytes (%d lines). Compare that with what it shows before cutting.\n",
-		len(body), strings.Count(string(body), "\n"))
+		len(body), lines)
 	return 0
+}
+
+// normaliseURL adds http:// when no scheme is given and drops a trailing slash.
+func normaliseURL(u string) string {
+	u = strings.TrimSpace(u)
+	if u != "" && !strings.Contains(u, "://") {
+		u = "http://" + u
+	}
+	return strings.TrimRight(u, "/")
 }
 
 func runServe(args []string) int {
@@ -68,8 +88,12 @@ func runServe(args []string) int {
 		configPath  = fs.String("config", "", "settings file (default: bridge.conf beside the program, if present)")
 		listen      = fs.String("listen", ":23", "address MillMage connects to")
 		httpAddr    = fs.String("http", ":8080", "address of the status page; \"off\" disables it")
-		backend     = fs.String("backend", "carbide", "where jobs go: \"carbide\" (Carbide Motion) or \"folder\" (only save to jobs-dir)")
+		backend     = fs.String("backend", "carbide", "where jobs go: \"carbide\" (Carbide Motion), \"gsender\" (gSender), or \"folder\" (only save to jobs-dir)")
 		carbideAddr = fs.String("carbide-addr", "127.0.0.1:6280", "address of Carbide Motion's remote access listener")
+		gsenderURL  = fs.String("gsender-url", "http://127.0.0.1:8000", "gSender's Remote Mode address, for backend gsender")
+		ccMode      = fs.String("carbide-create", "auto", "accept jobs from Carbide Create's Send to Carbide Motion: \"on\", \"off\", or \"auto\" (on with backend gsender)")
+		ccName      = fs.String("machine-name", "", "machine name shown in Carbide Create (default: this computer's name)")
+		ccBroadcast = fs.String("carbide-create-broadcast", "255.255.255.255", "where to announce the machine to Carbide Create: broadcast addresses, comma separated")
 		jobsDir     = fs.String("jobs-dir", "", "folder where received jobs are saved (default: jobs beside the program)")
 		keep        = fs.Int("keep", 50, "how many jobs to keep on disk; 0 keeps all")
 		idle        = fs.Duration("idle-timeout", 5*time.Second, "silence that ends a program with no M2/M30")
@@ -130,14 +154,53 @@ func runServe(args []string) int {
 			return SendCarbide(addr, name, body, 60*time.Second)
 		}
 		target = "Carbide Motion at " + addr
+		store.Receiver = "Carbide Motion"
+	case "gsender":
+		g := &GSender{URL: normaliseURL(*gsenderURL)}
+		store.Deliver = g.Send
+		target = "gSender at " + g.URL
+		store.Receiver = "gSender"
 	case "folder":
 	default:
-		log.Printf("unknown backend %q (use carbide or folder)", *backend)
+		log.Printf("unknown backend %q (use carbide, gsender or folder)", *backend)
 		return 2
 	}
 	if err := store.Load(); err != nil {
 		log.Printf("jobs folder: %v", err)
 		return 1
+	}
+
+	acceptCC := false
+	switch *ccMode {
+	case "on", "true":
+		acceptCC = true
+	case "off", "false":
+	case "auto":
+		acceptCC = *backend == "gsender"
+	default:
+		log.Printf("carbide-create must be on, off or auto, not %q", *ccMode)
+		return 2
+	}
+	if acceptCC {
+		name := *ccName
+		if name == "" {
+			name, _ = os.Hostname()
+		}
+		cc := &CarbideCreateReceiver{Store: store, Allow: allowlist, Name: MachineName(name)}
+		ccl, err := net.Listen("tcp", ":"+carbideCreatePort)
+		if err != nil {
+			log.Printf("cannot accept Carbide Create jobs on port %s (is Carbide Motion running here?): %v", carbideCreatePort, err)
+			return 1
+		}
+		var targets []string
+		for _, t := range strings.Split(*ccBroadcast, ",") {
+			if t = strings.TrimSpace(t); t != "" {
+				targets = append(targets, t)
+			}
+		}
+		go cc.Announce(targets, 3*time.Second, nil)
+		go func() { log.Print(cc.Serve(ccl)) }()
+		log.Printf("Carbide Create: this machine appears as %q under Send to Carbide Motion", cc.Name)
 	}
 
 	srv := &Server{Store: store, Allow: allowlist, Idle: *idle, MinLines: *minLines, Travel: travelMM, Trace: *trace}

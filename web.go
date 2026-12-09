@@ -131,7 +131,7 @@ form { margin: 0; }
 </head>
 <body>
 <h1>MillMage Shapeoko Bridge</h1>
-<p class="sub">Jobs sent from MillMage land here and are passed to the machine's sender. Nothing moves until someone presses Start at the machine.</p>
+<p class="sub">Jobs sent from MillMage (or Carbide Create) land here and are passed to the machine's sender. Nothing moves until someone presses Start at the machine.</p>
 <dl>
 <dt>MillMage connects to</dt><dd>this computer, port {{.Listen}}</dd>
 <dt>Jobs go to</dt><dd>{{.Target}}</dd>
@@ -149,8 +149,8 @@ form { margin: 0; }
 <td class="num">{{if .Lines}}{{.Lines}}{{end}}</td>
 <td class="num">{{.Bytes}}</td>
 <td><span class="status {{.Status}}">{{.Status}}</span><div class="detail">{{.Detail}}</div></td>
-<td><a href="/jobs/{{.ID}}">{{.File}}</a>
-{{if ne .Status "sending"}}{{if eq $.Backend "carbide"}}<form method="post" action="/jobs/{{.ID}}/send"><button>{{if eq .Status "held"}}Send anyway{{else}}Send again{{end}}</button></form>{{end}}{{end}}</td>
+<td><a href="/jobs/{{.ID}}">{{if .Name}}{{.Name}}{{else}}{{.File}}{{end}}</a>
+{{if ne .Status "sending"}}{{if ne $.Backend "folder"}}<form method="post" action="/jobs/{{.ID}}/send"><button>{{if eq .Status "held"}}Send anyway{{else}}Send again{{end}}</button></form>{{end}}{{end}}</td>
 </tr>
 {{end}}
 </table>

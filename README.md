@@ -13,6 +13,8 @@ To MillMage the bridge looks like a GRBL board. It answers the handshake, acknow
 
 The network only carries a file transfer that takes seconds. The cut itself streams over USB from the PC beside the machine, so a dropped connection cannot stall a job mid-cut.
 
+**Machine run by gSender?** Set `backend = gsender`. The bridge then loads jobs into gSender instead, and also accepts jobs from Carbide Create's "Send to Carbide Motion" button. See [SETUP.md](SETUP.md) for the full setup of both computers.
+
 ## Status
 
 The bridge and its tests are complete, but two things can only be confirmed on real hardware:
@@ -95,8 +97,12 @@ Settings live in `bridge.conf` (Windows: `C:\Program Files\MillMageBridge\bridge
 |---|---|---|
 | `listen` | `:23` | Port MillMage connects to |
 | `http` | `:8080` | Status page address. `off` disables it |
-| `backend` | `carbide` | `carbide` sends to Carbide Motion. `folder` only saves to `jobs-dir` |
+| `backend` | `carbide` | `carbide` sends to Carbide Motion. `gsender` loads into gSender. `folder` only saves to `jobs-dir` |
 | `carbide-addr` | `127.0.0.1:6280` | Where Carbide Motion is listening |
+| `gsender-url` | `http://127.0.0.1:8000` | gSender's Remote Mode address, as shown under its phone icon |
+| `carbide-create` | `auto` | Accept Carbide Create's "Send to Carbide Motion" (port 6280). `auto` is on with `backend = gsender` |
+| `machine-name` | computer's name | Name shown in Carbide Create's machine list |
+| `carbide-create-broadcast` | `255.255.255.255` | Where Carbide Create is told about this machine (UDP 6290) |
 | `jobs-dir` | `jobs` beside the program | Folder where received jobs are saved |
 | `keep` | `50` | Jobs kept on disk. `0` keeps all |
 | `require-end` | `true` | Hold jobs that do not end with `M2` or `M30` |
@@ -108,6 +114,8 @@ Settings live in `bridge.conf` (Windows: `C:\Program Files\MillMageBridge\bridge
 | `trace` | `false` | Log every line MillMage sends |
 
 ### Using another sender
+
+With `backend = gsender` the bridge loads each job into [gSender](https://github.com/Sienci-Labs/gsender) (1.5 or later, Remote Mode on) through the same API gSender's own screen uses. It refuses while gSender is running or paused on a job, and that refusal is not retried. Setup for both computers is in [SETUP.md](SETUP.md).
 
 With `backend = folder` the bridge only saves each job as a file. Point `jobs-dir` at a folder your sender opens files from, such as the watch directory of [CNCjs](https://github.com/cncjs/cncjs).
 
