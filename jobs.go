@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -26,10 +27,11 @@ const (
 	StatusOnDisk    = "on disk"
 )
 
-// Job is one program captured from MillMage.
+// Job is one program captured from MillMage or received from Carbide Create.
 type Job struct {
 	ID       string    `json:"id"`
 	File     string    `json:"file"`
+	Name     string    `json:"name,omitempty"` // file name to hand on, if not File
 	Received time.Time `json:"received"`
 	Source   string    `json:"source"`
 	Lines    int       `json:"lines"`
@@ -46,6 +48,8 @@ type Store struct {
 	// Deliver passes a job to the sender. Nil means saving to Dir is the
 	// whole handoff (folder backend).
 	Deliver func(name string, body []byte) error
+	// Receiver names the sender in job messages ("Carbide Motion", "gSender").
+	Receiver string
 	// RetryDelay is the pause between delivery attempts.
 	RetryDelay time.Duration
 
@@ -89,8 +93,23 @@ func (s *Store) Load() error {
 // whether the program ended with M2 or M30; note says how it ended otherwise.
 func (s *Store) Add(source string, lines []string, complete bool, note string) (*Job, error) {
 	body := []byte(strings.Join(lines, "\n") + "\n")
-	now := time.Now()
+	job, err := s.save(source, "", body, len(lines))
+	if err != nil {
+		return job, err
+	}
 
+	if !complete && s.RequireEnd {
+		s.set(job, StatusHeld, fmt.Sprintf("The program did not end with M2 or M30 (%s), so it may be cut short. Not sent.", note))
+		return job, nil
+	}
+	go s.dispatch(job, body)
+	return job, nil
+}
+
+// save records a new job and writes it to disk. name is the file name to hand
+// on; empty means the job's own file name.
+func (s *Store) save(source, name string, body []byte, lines int) (*Job, error) {
+	now := time.Now()
 	s.mu.Lock()
 	id := now.Format("20060102-150405")
 	for n := 2; s.find(id) != nil; n++ {
@@ -99,9 +118,10 @@ func (s *Store) Add(source string, lines []string, complete bool, note string) (
 	job := &Job{
 		ID:       id,
 		File:     jobPrefix + id + jobExt,
+		Name:     name,
 		Received: now,
 		Source:   source,
-		Lines:    len(lines),
+		Lines:    lines,
 		Bytes:    len(body),
 		Status:   StatusSending,
 	}
@@ -112,15 +132,31 @@ func (s *Store) Add(source string, lines []string, complete bool, note string) (
 		s.set(job, StatusFailed, "Could not save the job: "+err.Error())
 		return job, err
 	}
-	log.Printf("job %s: received %d lines, %d bytes from %s", job.ID, job.Lines, job.Bytes, source)
-	s.prune()
-
-	if !complete && s.RequireEnd {
-		s.set(job, StatusHeld, fmt.Sprintf("The program did not end with M2 or M30 (%s), so it may be cut short. Not sent.", note))
-		return job, nil
+	what := ""
+	if name != "" {
+		what = " (" + name + ")"
 	}
-	go s.dispatch(job, body)
+	log.Printf("job %s: received%s %d lines, %d bytes from %s", job.ID, what, job.Lines, job.Bytes, source)
+	s.prune()
 	return job, nil
+}
+
+// deliverName is the file name the sender is given for a job.
+func (s *Store) deliverName(job *Job) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if job.Name != "" {
+		return job.Name
+	}
+	return job.File
+}
+
+func (s *Store) ackDetail(n int) string {
+	who := s.Receiver
+	if who == "" {
+		who = "Carbide Motion"
+	}
+	return fmt.Sprintf("%s acknowledged %d bytes.", who, n)
 }
 
 // Resend delivers a stored job again, including held ones.
@@ -148,12 +184,16 @@ func (s *Store) dispatch(job *Job, body []byte) {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 	var err error
+	name := s.deliverName(job)
 	for attempt := 1; attempt <= 3; attempt++ {
-		if err = s.Deliver(job.File, body); err == nil {
-			s.set(job, StatusDelivered, fmt.Sprintf("Carbide Motion acknowledged %d bytes.", len(body)))
+		if err = s.Deliver(name, body); err == nil {
+			s.set(job, StatusDelivered, s.ackDetail(len(body)))
 			return
 		}
 		log.Printf("job %s: delivery attempt %d failed: %v", job.ID, attempt, err)
+		if errors.Is(err, ErrNoRetry) {
+			break
+		}
 		if attempt < 3 {
 			time.Sleep(s.RetryDelay)
 		}

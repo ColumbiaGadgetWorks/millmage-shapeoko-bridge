@@ -9,11 +9,28 @@ http = :8080
 
 # Where jobs go.
 #   carbide  send to Carbide Motion (needs Allow Remote Access switched on)
+#   gsender  load into gSender (needs gSender's Remote Mode switched on)
 #   folder   only save to jobs-dir, for senders that open or watch a folder
 backend = carbide
 
 # Carbide Motion's address. Leave as is when it runs on this computer.
 carbide-addr = 127.0.0.1:6280
+
+# gSender's Remote Mode address, as shown under its phone icon (backend gsender).
+gsender-url = http://127.0.0.1:8000
+
+# Accept jobs from Carbide Create's "Send to Carbide Motion" too.
+#   auto  on with backend gsender, off otherwise
+#   on / off
+# Needs TCP port 6280, so not on a computer that runs Carbide Motion.
+carbide-create = auto
+
+# Name this machine has in Carbide Create's list. Default: the computer's name.
+# machine-name = Shop-CNC
+
+# Where Carbide Create is told about this machine. 255.255.255.255 reaches the
+# local network; use your subnet's broadcast address (e.g. 192.168.1.255) if needed.
+carbide-create-broadcast = 255.255.255.255
 
 # Folder where every received job is saved.
 # jobs-dir = C:\ProgramData\MillMageBridge\jobs

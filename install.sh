@@ -3,7 +3,20 @@
 #   curl -fsSL https://raw.githubusercontent.com/adman234/millmage-shapeoko-bridge/main/install.sh | sudo sh
 # Running it again updates the program and keeps your settings.
 # To remove: sudo sh install.sh --uninstall
+#
+# For a machine run by gSender instead of Carbide Motion (first install only):
+#   curl -fsSL .../install.sh | sudo BACKEND=gsender GSENDER_URL=http://127.0.0.1:8000 sh
 set -eu
+
+BACKEND="${BACKEND:-carbide}"
+GSENDER_URL="${GSENDER_URL:-http://127.0.0.1:8000}"
+case "$BACKEND" in
+    carbide | gsender | folder) ;;
+    *)
+        echo "BACKEND must be carbide, gsender or folder, not '$BACKEND'." >&2
+        exit 1
+        ;;
+esac
 
 REPO="adman234/millmage-shapeoko-bridge"
 BIN="/usr/local/bin/millmage-bridge"
@@ -52,20 +65,28 @@ rm -f "$TMP"
 
 mkdir -p "$CONF_DIR"
 if [ ! -f "$CONF" ]; then
-    cat >"$CONF" <<'EOF'
+    cat >"$CONF" <<EOF
 # MillMage Shapeoko Bridge settings. After changing them:
 #   sudo systemctl restart millmage-bridge
-# All options: https://github.com/adman234/millmage-shapeoko-bridge#settings
+# All options: https://github.com/$REPO#settings
 listen = :23
 http = :8080
-backend = carbide
-# Address of the computer running Carbide Motion.
+# carbide (Carbide Motion), gsender (gSender) or folder
+backend = $BACKEND
+# Address of the computer running Carbide Motion (backend carbide).
 carbide-addr = 127.0.0.1:6280
+# gSender's Remote Mode address, as shown under its phone icon (backend gsender).
+gsender-url = $GSENDER_URL
+# Accept Carbide Create's "Send to Carbide Motion": auto = on with backend gsender.
+carbide-create = auto
 jobs-dir = /var/lib/millmage-bridge/jobs
 require-end = true
 travel = 838,444,100
 EOF
+elif [ "$BACKEND" != "carbide" ] && ! grep -q "^backend *= *$BACKEND" "$CONF"; then
+    echo "Note: $CONF already exists and was kept. Set backend = $BACKEND in it yourself."
 fi
+BACKEND_NOW="$(sed -n 's/^backend *= *//p' "$CONF" | tail -n 1)"
 
 cat >"$UNIT" <<EOF
 [Unit]
@@ -104,8 +125,18 @@ echo "  Jobs:     /var/lib/millmage-bridge/jobs"
 echo "  Log:      journalctl -u millmage-bridge -f"
 echo
 echo "Next steps:"
-echo "  1. In Carbide Motion, open Settings and switch on Allow Remote Access."
-echo "     If Carbide Motion runs on another computer, put its address in"
-echo "     carbide-addr in $CONF and restart the service."
-echo "  2. In MillMage, add a GRBL device with a network (TCP) connection to $IP, port 23."
-echo "  3. Status page: http://$IP:8080"
+if [ "$BACKEND_NOW" = "gsender" ]; then
+    echo "  1. In gSender, click the phone icon, switch on Enable Wireless Control and"
+    echo "     Save. If its address is not 127.0.0.1:8000, put the address it shows in"
+    echo "     gsender-url in $CONF and restart the service."
+    echo "  2. In MillMage, add a GRBL device with a network (TCP) connection to $IP, port 23."
+    echo "  3. In Carbide Create, Send to Carbide Motion lists this computer as $(hostname)."
+    echo "  4. Status page: http://$IP:8080"
+    echo "  If a firewall is on: sudo ufw allow 23/tcp; sudo ufw allow 6280/tcp; sudo ufw allow 8080/tcp"
+else
+    echo "  1. In Carbide Motion, open Settings and switch on Allow Remote Access."
+    echo "     If Carbide Motion runs on another computer, put its address in"
+    echo "     carbide-addr in $CONF and restart the service."
+    echo "  2. In MillMage, add a GRBL device with a network (TCP) connection to $IP, port 23."
+    echo "  3. Status page: http://$IP:8080"
+fi
