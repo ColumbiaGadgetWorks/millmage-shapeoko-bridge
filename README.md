@@ -123,7 +123,7 @@ With `backend = folder` the bridge only saves each job as a file. Point `jobs-di
 
 - **MillMage will not connect.** Check the IP address, that the bridge is running (open the status page), and that no other program on the machine PC is using port 23.
 - **Job arrives but shows as held.** The program had no `M2` or `M30`. Add one to the device's end G-code in MillMage.
-- **Job arrives as several pieces.** MillMage paused mid-program for longer than `idle-timeout`, for example at a tool change prompt. Raise `idle-timeout`, or let Carbide Motion handle tool changes.
+- **Job arrives as several pieces, all held.** MillMage paused mid-program for longer than `idle-timeout`, for example at a tool change prompt. Raise `idle-timeout`, or let Carbide Motion handle tool changes.
 - **Failed: cannot reach Carbide Motion.** Carbide Motion is not running, or Allow Remote Access is off.
 - **Failed: not ready to receive.** Carbide Motion is busy, usually running a job. Send again from the status page when it is free.
 - **Logs.** Windows: `C:\ProgramData\MillMageBridge\bridge.log`. Linux: `journalctl -u millmage-bridge`.

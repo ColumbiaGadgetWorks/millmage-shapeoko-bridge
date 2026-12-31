@@ -121,6 +121,69 @@ func TestHoldsProgramWithoutEnd(t *testing.T) {
 	}
 }
 
+// A program that pauses too long is held, and so is the rest of it, although
+// the rest ends with M2. A new program after that goes through.
+func TestHoldsRestOfInterruptedProgram(t *testing.T) {
+	got := make(chan delivery, 4)
+	store := &Store{RequireEnd: true, Deliver: func(name string, body []byte) error {
+		got <- delivery{name, string(body)}
+		return nil
+	}}
+	conn, r := startBridge(t, store)
+	expect(t, conn, r, "Grbl 1.1")
+	fmt.Fprint(conn, "G21\nG90\nM3 S18000\nG1 X10 F800\n")
+	waitStatus(t, store, StatusHeld)
+
+	fmt.Fprint(conn, "G1 X20\nG1 X30\nM5\nM2\n")
+	for i := 0; len(store.Jobs()) < 2 && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	job := waitStatus(t, store, StatusHeld)
+	if len(store.Jobs()) != 2 || !strings.Contains(job.Detail, "Not a whole program") {
+		t.Fatalf("the rest was not held: %+v", store.Jobs())
+	}
+
+	// The warning is still there after a restart.
+	again := &Store{Dir: store.Dir}
+	if err := again.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range again.Jobs() {
+		if j.Status != StatusHeld {
+			t.Errorf("after a restart job %s is %q, want held", j.ID, j.Status)
+		}
+	}
+
+	fmt.Fprint(conn, "G21\nG90\nG1 X20 F800\nM2\n")
+	select {
+	case d := <-got:
+		if !strings.HasPrefix(d.body, "G21\nG90\nG1 X20") {
+			t.Errorf("delivered %q", d.body)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the new program was not delivered")
+	}
+	if len(got) != 0 {
+		t.Error("a held job was delivered too")
+	}
+}
+
+// Status polls do not keep an interrupted program open, so the next one is not
+// added to it.
+func TestStatusPollsDoNotKeepProgramOpen(t *testing.T) {
+	store := &Store{RequireEnd: true}
+	conn, r := startBridge(t, store)
+	expect(t, conn, r, "Grbl 1.1")
+	fmt.Fprint(conn, "G21\nG90\nG1 X10 F800\n")
+	for i := 0; i < 20; i++ {
+		fmt.Fprint(conn, "?")
+		time.Sleep(30 * time.Millisecond)
+	}
+	if job := waitStatus(t, store, StatusHeld); job.Lines != 3 {
+		t.Errorf("lines = %d, want 3", job.Lines)
+	}
+}
+
 func TestIgnoresShortFragments(t *testing.T) {
 	store := &Store{RequireEnd: false, Deliver: func(string, []byte) error { return nil }}
 	conn, r := startBridge(t, store)
