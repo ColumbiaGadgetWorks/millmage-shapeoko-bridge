@@ -15,6 +15,8 @@ import (
 const (
 	jobPrefix = "millmage-"
 	jobExt    = ".nc"
+	// heldExt marks a held job's file, so that the warning survives a restart. It holds the reason.
+	heldExt = ".held"
 )
 
 // Job statuses.
@@ -84,6 +86,10 @@ func (s *Store) Load() error {
 			Status:   StatusOnDisk,
 			Detail:   "Received before the bridge last restarted.",
 		})
+		if why, err := os.ReadFile(filepath.Join(s.Dir, name+heldExt)); err == nil {
+			job := s.jobs[len(s.jobs)-1]
+			job.Status, job.Detail = StatusHeld, string(why)
+		}
 	}
 	sort.Slice(s.jobs, func(i, j int) bool { return s.jobs[i].Received.After(s.jobs[j].Received) })
 	return nil
@@ -99,7 +105,14 @@ func (s *Store) Add(source string, lines []string, complete bool, note string) (
 	}
 
 	if !complete && s.RequireEnd {
-		s.set(job, StatusHeld, fmt.Sprintf("The program did not end with M2 or M30 (%s), so it may be cut short. Not sent.", note))
+		why := fmt.Sprintf("The program did not end with M2 or M30 (%s), so it may be cut short. Not sent.", note)
+		if note == restOfProgram {
+			why = "Not a whole program: " + note + ". Not sent."
+		}
+		if err := os.WriteFile(filepath.Join(s.Dir, job.File+heldExt), []byte(why), 0o644); err != nil {
+			log.Printf("job %s: could not save why it is held: %v", job.ID, err)
+		}
+		s.set(job, StatusHeld, why)
 		return job, nil
 	}
 	go s.dispatch(job, body)
@@ -254,5 +267,6 @@ func (s *Store) prune() {
 	s.mu.Unlock()
 	for _, j := range old {
 		os.Remove(filepath.Join(s.Dir, j.File))
+		os.Remove(filepath.Join(s.Dir, j.File+heldExt))
 	}
 }

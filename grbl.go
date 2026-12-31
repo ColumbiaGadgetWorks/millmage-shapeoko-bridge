@@ -53,6 +53,8 @@ type session struct {
 	remote string
 	inJob  bool
 	lines  []string
+	last   time.Time // when the last line of the program came in
+	cut    bool      // the previous program stopped without its end; what follows may be the rest of it
 }
 
 func (s *Server) handle(conn net.Conn) {
@@ -76,9 +78,10 @@ func (s *Server) handle(conn net.Conn) {
 			if err := w.Flush(); err != nil {
 				break
 			}
-			// Only a program in progress can time out.
+			// Only a program in progress can time out. The clock runs from its last line:
+			// status polls keep coming when a sender has stopped, and must not keep it open.
 			if sess.inJob {
-				conn.SetReadDeadline(time.Now().Add(s.Idle))
+				conn.SetReadDeadline(sess.last.Add(s.Idle))
 			} else {
 				conn.SetReadDeadline(time.Time{})
 			}
@@ -88,6 +91,7 @@ func (s *Server) handle(conn net.Conn) {
 			var ne net.Error
 			if sess.inJob && errors.As(err, &ne) && ne.Timeout() {
 				sess.finish(false, "the sender went quiet for "+s.Idle.String())
+				sess.cut = true
 				continue
 			}
 			break
@@ -139,6 +143,7 @@ func (c *session) reset() {
 		log.Printf("sender %s reset mid-program; dropped %d lines", c.remote, len(c.lines))
 		c.inJob, c.lines = false, nil
 	}
+	c.cut = false // a reset starts afresh: the next line begins a new program
 	c.greet()
 }
 
@@ -153,6 +158,7 @@ func (c *session) line(text string) {
 	if !c.inJob {
 		c.inJob, c.lines = true, nil
 	}
+	c.last = time.Now()
 	c.lines = append(c.lines, text)
 	c.reply("ok")
 	if isProgramEnd(text) {
@@ -163,6 +169,12 @@ func (c *session) line(text string) {
 func (c *session) finish(complete bool, note string) {
 	lines := c.lines
 	c.inJob, c.lines = false, nil
+	if complete && c.cut {
+		c.cut = false
+		if !startsProgram(lines) {
+			complete, note = false, restOfProgram
+		}
+	}
 	if len(lines) < c.srv.MinLines {
 		log.Printf("ignored %d line(s) from %s: too short to be a job", len(lines), c.remote)
 		return
@@ -222,7 +234,31 @@ func (s *Server) settings() []string {
 var (
 	commentRe    = regexp.MustCompile(`\([^)]*\)|;.*$`)
 	programEndRe = regexp.MustCompile(`M0*(2|30)([^0-9.]|$)`)
+	unitsRe      = regexp.MustCompile(`G0*2[01]([^0-9.]|$)`)
+	distanceRe   = regexp.MustCompile(`G0*9[01]([^0-9.]|$)`)
+	moveRe       = regexp.MustCompile(`[XYZ][-+.0-9]`)
 )
+
+// restOfProgram is the note for lines that look like the end of a program whose start was cut off.
+const restOfProgram = "it looks like the rest of the program before it, without the setup lines at its start"
+
+// startsProgram reports whether the lines set units and distance mode before
+// the first move, as a program does at its start and the rest of one does not.
+func startsProgram(lines []string) bool {
+	units, distance := false, false
+	for _, line := range lines {
+		code := strings.ToUpper(strings.Join(strings.Fields(commentRe.ReplaceAllString(line, "")), ""))
+		units = units || unitsRe.MatchString(code)
+		distance = distance || distanceRe.MatchString(code)
+		if units && distance {
+			return true
+		}
+		if moveRe.MatchString(code) {
+			return false
+		}
+	}
+	return false
+}
 
 // isProgramEnd reports whether a G-code line contains M2 or M30.
 func isProgramEnd(line string) bool {
